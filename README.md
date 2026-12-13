@@ -41,6 +41,17 @@ Timings live in `server/src/game/engine.js` (`TURN_MS`, `CHECK_MS`, `REVEAL_MS`)
 
 ## Deploy for free
 
+### Quickest: one click with Render (recommended)
+This repo has a `render.yaml` blueprint that builds the client and runs the server as **one free web service**.
+
+1. Sign in at [render.com](https://render.com) with GitHub.
+2. Click **New → Blueprint**, pick this repo, and click **Apply**. Leave `MONGODB_URI` empty unless you set up Atlas (below).
+3. Wait for the first deploy (about 3–5 minutes), then open the `https://blind-card-….onrender.com` link and share it with friends.
+
+Every push to `main` redeploys automatically.
+
+### Manual setup (if you prefer)
+
 ### 1. MongoDB Atlas (optional but recommended)
 1. Create a free **M0** cluster at mongodb.com/atlas.
 2. Under *Database Access*, add a database user. Under *Network Access*, allow `0.0.0.0/0`. Render's free plan has no fixed IP, so this is needed.

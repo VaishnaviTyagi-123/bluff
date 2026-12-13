@@ -1,0 +1,24 @@
+# Render Blueprint: one free web service that builds the React client and
+# runs the Node + Socket.IO server, which also serves the built client.
+# Render → New → Blueprint → pick this repo.
+services:
+  - type: web
+    name: blind-card
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # Vite (the client build tool) is a devDependency, so dev packages must be installed.
+      - key: NPM_CONFIG_PRODUCTION
+        value: "false"
+      - key: NPM_CONFIG_INCLUDE
+        value: dev
+      # Optional: a MongoDB Atlas connection string so rooms survive restarts.
+      # Leave empty to keep rooms in memory.
+      - key: MONGODB_URI
+        sync: false
