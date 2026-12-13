@@ -120,7 +120,8 @@ button.card { cursor: pointer; }
 .card.joker { color: #6b2bd9; }
 .card .jk { position: absolute; bottom: 5px; inset-inline: 0; text-align: center; font-size: calc(var(--w) * 0.16); letter-spacing: 0.04em; }
 .card.small .jk { display: none; }
-.card.sel { transform: translateY(-18px); box-shadow: 0 0 0 3px var(--gold), 0 12px 20px rgba(0, 0, 0, 0.45); }
+.card.sel { transform: translateY(-18px); box-shadow: 0 0 0 3px var(--gold), 0 0 18px 4px rgba(244, 199, 110, 0.75), 0 12px 20px rgba(0, 0, 0, 0.45); }
+.card.sel::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: rgba(244, 199, 110, 0.16); pointer-events: none; }
 .card.back {
   background:
     radial-gradient(circle at 50% 50%, transparent 0 22%, rgba(255, 255, 255, 0.25) 23% 25%, transparent 26%),
@@ -376,9 +377,9 @@ button.card { cursor: pointer; }
   .actions:has(> .status.muted:only-child) { min-height: 0; padding: 0; }
   .ranks { flex-wrap: nowrap; gap: 3px; }
   .ranks button { min-width: 26px; min-height: 28px; font-size: 11px; padding: 0 3px; border-radius: 8px; }
-  .hand { padding-top: 14px; }
+  .hand { padding-top: 24px; }
   .hand .card .corner.br { display: none; }
-  .hand .card.sel, .hand .card.sel:hover { transform: translateY(-12px); }
+  .hand .card.sel, .hand .card.sel:hover { transform: translateY(-20px); }
   .mytag { font-size: 11px; padding: 2px 10px 2px 2px; gap: 5px; }
   .mytag .avatar.small { --av: 28px; margin-top: -8px; }
   .bubble.mine { top: -22px; }
