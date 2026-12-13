@@ -7,7 +7,7 @@ import { io } from 'socket.io-client';
 const PORT = 4107;
 const URL = `http://localhost:${PORT}`;
 const srv = spawn(process.execPath, ['src/index.js'], {
-  env: { ...process.env, PORT, MONGODB_URI: '', TURN_MS: 800, CHECK_MS: 150, REVEAL_MS: 150, BOT_DELAY_MS: 60 },
+  env: { ...process.env, PORT, MONGODB_URI: '', REVEAL_MS: 150, BOT_DELAY_MS: 60 },
   stdio: ['ignore', 'pipe', 'inherit'],
 });
 await new Promise((r) => srv.stdout.on('data', (d) => String(d).includes('server on') && r()));
@@ -32,10 +32,9 @@ function play(c) {
     c.busy = false;
     const g = c.state.game;
     if (!g) return;
-    if (g.phase === 'check' && g.lastThrow && g.lastThrow.seat !== me && Math.random() < 0.08) await emit(c.s, 'check');
-    else if (g.phase === 'turn' && g.turn === me) {
+    if (g.phase === 'turn' && g.turn === me) {
       const r = Math.random();
-      if (g.round.rank && r < 0.15) await emit(c.s, 'check');
+      if (g.lastThrow && g.lastThrow.seat !== me && r < 0.15) await emit(c.s, 'check');
       else if (g.round.rank && r < 0.35) await emit(c.s, 'pass');
       else {
         const k = 1 + Math.floor(Math.random() * Math.min(3, g.hand.length));

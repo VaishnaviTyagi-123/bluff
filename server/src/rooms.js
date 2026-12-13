@@ -78,22 +78,24 @@ function update(room) {
 function schedule(room) {
   clearTimeout(room.timer);
   const g = room.game;
-  if (!g || g.phase === 'ended' || !g.deadline) return;
-  let delay = Math.max(0, g.deadline - Date.now());
-  let bot = false;
+  if (!g || g.phase === 'ended') return;
+  // Turns have no time limit; only a disconnected player is auto-played after a short pause.
   if (g.phase === 'turn') {
     const m = member(room, g.players[g.turn].username);
-    if (!m || !m.connected) {
-      bot = true;
-      delay = Math.min(delay, BOT_DELAY_MS);
-    }
+    if (m && m.connected) return;
+    room.timer = setTimeout(() => {
+      if (rooms.get(room.code) !== room || room.game !== g) return;
+      engine.botAction(g, g.turn);
+      update(room);
+    }, BOT_DELAY_MS);
+    return;
   }
+  if (!g.deadline) return;
   room.timer = setTimeout(() => {
     if (rooms.get(room.code) !== room || room.game !== g) return;
-    if (bot) engine.botAction(g, g.turn);
-    else engine.onTimeout(g);
+    engine.onTimeout(g);
     update(room);
-  }, delay);
+  }, Math.max(0, g.deadline - Date.now()));
 }
 
 // ---------- room lifecycle ----------
@@ -144,6 +146,18 @@ export function initRooms(server) {
 
   io.on('connection', (socket) => {
     const reply = (cb, data) => typeof cb === 'function' && cb(data);
+
+    // Step 1 of the home screen: is this name valid and free? (Join/create check again.)
+    socket.on('checkName', ({ username } = {}, cb) => {
+      const err = validName(username);
+      if (err) return reply(cb, { ok: false, error: err });
+      const u = clean(username);
+      const cur = inRoom(socket);
+      if (names.has(key(u)) && !(cur.m && key(cur.m.username) === key(u))) {
+        return reply(cb, { ok: false, error: `“${u}” is already taken by someone playing now. Pick another name.` });
+      }
+      reply(cb, { ok: true, username: u });
+    });
 
     socket.on('create', ({ username, decks, jokers } = {}, cb) => {
       const err = validName(username);
@@ -311,7 +325,7 @@ export async function restoreRooms() {
       timer: null,
       idleSince: Date.now(),
     };
-    if (room.game && room.game.deadline) room.game.deadline = Date.now() + engine.TURN_MS;
+    if (room.game && room.game.deadline) room.game.deadline = Date.now() + engine.REVEAL_MS;
     rooms.set(room.code, room);
     for (const m of room.members) names.set(key(m.username), room.code);
     schedule(room);

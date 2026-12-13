@@ -29,8 +29,7 @@ Tests: `npm test` runs the rules tests. `npm run sim --prefix server` plays a fu
 | Players | 4–8. The room creator picks 1–3 decks and whether to use jokers (2 per deck), and can remove players before starting. |
 | Deal | Cards are split equally. Leftover cards are **out** and shown to everyone (exact cards plus a per-rank counter). |
 | Throw | The player starting a round picks a rank and throws any number of cards face down, for example "3 Kings". Everyone after them must claim the same rank. The count is always the real number of cards thrown. The maximum per throw is 4 × decks + jokers. |
-| Check window | For **3 s** after every throw, anyone except the thrower can press **Check**. The first press wins. |
-| Turn | If nobody checks, the next player has **15 s** to stack, check or pass. A timeout counts as a pass. If the starting player times out, one real card is thrown for them. |
+| Turn | After a throw, play moves to the next player. On their turn they choose: **Check** the last throw, **stack** more cards, or **pass**. Only the player whose turn it is can check. There is no turn timer; a disconnected player is auto-played. |
 | Check result | Only the last throw is flipped, and every card must match the rank (jokers always match). **Lie caught:** the liar takes the pile and the checker starts the next round. **True:** the checker takes the pile and the thrower starts. |
 | All pass | If the turn comes back to the last thrower, the pile is removed from the game. Only its card count is announced. |
 | Finishing | A player with no cards left has finished once nobody catches their last throw. The game ends when 2nd place is decided. "Play again" keeps the same group. |

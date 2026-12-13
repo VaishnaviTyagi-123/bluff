@@ -1,13 +1,11 @@
 // Blind Card rules engine. Pure game logic: no sockets, no timers.
 // Every action takes the game state, mutates it, and returns { ok } or { ok:false, error }.
-// The room manager reads `state.deadline` and calls `onTimeout` when it passes.
+// Turns have no time limit. Only the reveal after a check has a `deadline`; the room manager
+// calls `onTimeout` when it passes. Disconnected players are auto-played by the room manager.
 import { buildDeck, shuffle, sortHand, RANKS, JOKER } from './deck.js';
 
 const env = (k, d) => Number((typeof process !== 'undefined' && process.env[k]) || d);
-export const TURN_MS = env('TURN_MS', 15000); // a player's turn
-export const CHECK_MS = env('CHECK_MS', 3000); // window after a throw where anyone may press Check
 export const REVEAL_MS = env('REVEAL_MS', 3000); // how long a check result stays on screen
-export const LATE_CHECK_MS = env('LATE_CHECK_MS', 1500); // presses this soon after the winning check are still timed and shown
 export const MIN_PLAYERS = 4;
 export const MAX_PLAYERS = 8;
 
@@ -44,7 +42,7 @@ export function createGame({ usernames, decks = 1, jokers = false, rand = Math.r
     pendingFinish: null,
     phase: 'turn',
     turn: Math.floor(rand() * n),
-    deadline: now + TURN_MS,
+    deadline: null,
     reveal: null,
     winners: [],
     removed: [],
@@ -82,7 +80,7 @@ function startRound(s, leader, now) {
   s.reveal = null;
   s.turn = leader;
   s.phase = 'turn';
-  s.deadline = now + TURN_MS;
+  s.deadline = null;
 }
 
 function finish(s, seat) {
@@ -136,8 +134,10 @@ export function throwCards(s, seat, cardIds, rank, now = Date.now()) {
   s.passes = 0;
   log(s, `${p.username} threw ${picked.length} × ${rank}.`);
   if (p.hand.length === 0) s.pendingFinish = seat;
-  s.phase = 'check';
-  s.deadline = now + CHECK_MS;
+  // No open check window: the next player decides on their turn (check, stack or pass).
+  s.turn = nextActive(s, seat);
+  s.phase = 'turn';
+  s.deadline = null;
   return OK;
 }
 
@@ -160,28 +160,17 @@ export function pass(s, seat, now = Date.now()) {
     return OK;
   }
   s.turn = nextActive(s, seat);
-  s.deadline = now + TURN_MS;
+  s.deadline = null;
   return OK;
 }
 
 export function check(s, seat, now = Date.now()) {
-  // Someone else's check already won: still time this press so everyone sees who was faster, by how many ms.
-  if (s.phase === 'reveal' && s.reveal?.clicks && now - s.reveal.at <= LATE_CHECK_MS) {
-    if (!isActive(s, seat) || seat === s.reveal.thrower) return fail('Too late to check.');
-    if (s.reveal.clicks.some((c) => c.seat === seat)) return fail('You already pressed Check.');
-    const ms = now - s.reveal.throwAt;
-    s.reveal.clicks.push({ seat, ms });
-    return { ok: true, late: true, behind: ms - s.reveal.clicks[0].ms, winner: name(s, s.reveal.checker) };
-  }
+  if (s.phase !== 'turn') return fail('You can check only on your turn.');
+  if (seat !== s.turn) return fail('Only the player whose turn it is can check.');
   if (!s.lastThrow) return fail('Nothing to check.');
   if (!isActive(s, seat)) return fail('You are out of the game.');
   const thrower = s.lastThrow.seat;
   if (seat === thrower) return fail('You cannot check your own throw.');
-  if (s.phase === 'turn') {
-    if (seat !== s.turn) return fail('Only the player whose turn it is can check now.');
-  } else if (s.phase !== 'check') {
-    return fail('Too late to check.');
-  }
 
   const rank = s.round.rank;
   const cards = s.lastThrow.cards;
@@ -190,8 +179,7 @@ export function check(s, seat, now = Date.now()) {
   const pileCount = s.pile.length;
   s.players[taker].hand = sortHand(s.players[taker].hand.concat(s.pile));
   s.pile = [];
-  const throwAt = s.lastThrow.at ?? now;
-  s.reveal = { checker: seat, thrower, cards, rank, lie, taker, pileCount, at: now, throwAt, clicks: [{ seat, ms: now - throwAt }] };
+  s.reveal = { checker: seat, thrower, cards, rank, lie, taker, pileCount };
   log(s, `${name(s, seat)} checked ${name(s, thrower)}: ${lie ? 'LIE' : 'TRUE'}. ${name(s, taker)} takes ${pileCount} cards.`);
 
   let leader = lie ? seat : thrower;
@@ -209,27 +197,9 @@ export function check(s, seat, now = Date.now()) {
 
 // Called by the room manager when `deadline` passes.
 export function onTimeout(s, now = Date.now()) {
-  if (s.phase === 'check') {
-    s.phase = 'turn';
-    s.turn = nextActive(s, s.lastThrow.seat);
-    s.deadline = now + TURN_MS;
-    return OK;
-  }
   if (s.phase === 'reveal') {
     startRound(s, s.nextLeader, now);
     return OK;
-  }
-  if (s.phase === 'turn') {
-    if (s.round.rank === null) {
-      // Starting player ran out of time: throw one real card for them.
-      const hand = s.players[s.turn].hand;
-      const card = hand.find((c) => c.rank !== JOKER) || hand[0];
-      const rank = card.rank === JOKER ? 'A' : card.rank;
-      log(s, `${name(s, s.turn)} ran out of time.`);
-      return throwCards(s, s.turn, [card.id], rank, now);
-    }
-    log(s, `${name(s, s.turn)} ran out of time.`);
-    return pass(s, s.turn, now);
   }
   return OK;
 }

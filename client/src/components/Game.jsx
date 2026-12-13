@@ -1,16 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { socket, send } from '../socket.js';
 import { RANKS, rankName, claimText } from '../cards.js';
 import { Card, CardBack, shortCard } from './Card.jsx';
-
-function useNow(ms = 100) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), ms);
-    return () => clearInterval(t);
-  }, [ms]);
-  return now;
-}
 
 // Fullscreen + orientation lock works on Android browsers; iOS ignores it and the player rotates by hand.
 async function goLandscape() {
@@ -24,11 +15,9 @@ async function goLandscape() {
 
 const place = (p) =>(p === 1 ? '1st' : p === 2 ? '2nd' : '');
 
-export default function Game({ room, offset, leave, notify }) {
+export default function Game({ room, leave, notify }) {
   const g = room.game;
   const me = g.me;
-  const now = useNow(50);
-  const left = g.deadline ? Math.max(0, g.deadline - (now + offset)) : 0;
   const online = Object.fromEntries(room.members.map((m) => [m.username, m.connected]));
   const isHost = room.host === room.me;
 
@@ -53,7 +42,8 @@ export default function Game({ room, offset, leave, notify }) {
   const meP = g.players[me];
   const myTurn = g.phase === 'turn' && g.turn === me && meP?.place === null;
   const leading = g.round.rank === null;
-  const canCheck = !!g.lastThrow && g.lastThrow.seat !== me && meP?.place === null && (g.phase === 'check' || myTurn);
+  // Checking happens only on your own turn, against the last throw.
+  const canCheck = myTurn && !!g.lastThrow && g.lastThrow.seat !== me;
 
   const toggle = (id) =>
     setSel((s) => (s.includes(id) ? s.filter((x) => x !== id) : s.length >= g.maxPerThrow ? (notify(`Max ${g.maxPerThrow} cards per throw`), s) : [...s, id]));
@@ -70,7 +60,6 @@ export default function Game({ room, offset, leave, notify }) {
     const res = await send('check');
     setBusy(false);
     if (!res.ok) notify(res.error);
-    else if (res.late) notify(`${res.winner} pressed first, ${res.behind} ms faster than you.`);
   };
   const doThrow = async () => {
     const cards = g.hand.filter((c) => sel.includes(c.id));
@@ -93,13 +82,38 @@ export default function Game({ room, offset, leave, notify }) {
   }, [g, count, me]);
 
   const n = g.players.length;
-  const timerFor = (seat) => (g.phase === 'turn' && g.turn === seat ? left / 15000 : null);
+  const isTurn = (seat) => g.phase === 'turn' && g.turn === seat;
   const others = Array.from({ length: n - 1 }, (_, j) => ((me ?? 0) + 1 + j) % n);
-  const myTimer = timerFor(me);
+  const myTurnGlow = isTurn(me);
+
+  // Overlap my cards so the whole hand fits the screen width, centred. Measured in JS so it
+  // works in every browser (older iPhone Safari lacks the CSS container units this needs).
+  const handRef = useRef(null);
+  const [overlap, setOverlap] = useState(0);
+  useLayoutEffect(() => {
+    const el = handRef.current;
+    if (!el) return;
+    const fit = () => {
+      const card = el.querySelector('.card');
+      const k = g.hand.length;
+      if (!card || k < 2) return setOverlap(0);
+      const w = card.offsetWidth;
+      const space = el.clientWidth - 12;
+      setOverlap(Math.round(Math.max(-w * 0.78, Math.min(4, (space - k * w) / (k - 1)))));
+    };
+    fit();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(fit) : null;
+    ro?.observe(el);
+    window.addEventListener('orientationchange', fit);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('orientationchange', fit);
+    };
+  }, [g.hand.length]);
   const showBubble = (seat) => g.lastThrow?.seat === seat && g.phase !== 'reveal' && g.phase !== 'ended' && g.round.rank;
 
   return (
-    <main className="game playing">
+    <main className="game playing" onScroll={(e) => e.currentTarget.scrollTop && (e.currentTarget.scrollTop = 0)}>
       <div className="rotate" role="dialog" aria-label="Rotate your phone">
         <div className="rotate-box">
           <div className="rotate-phone" aria-hidden="true" />
@@ -142,11 +156,11 @@ export default function Game({ room, offset, leave, notify }) {
           const a = Math.PI - (Math.PI * j) / (k - 1); // left → top → right
           const x = 50 + 42 * Math.cos(a);
           const y = 62 - 46 * Math.sin(a);
-          const t = timerFor(i);
+          const t = isTurn(i);
           const side = Math.cos(a) < -0.35 ? 'left' : Math.cos(a) > 0.35 ? 'right' : 'top';
           const fanN = Math.min(6, p.count);
           return (
-            <div key={p.username} className={`player ${side}` + (t !== null ? ' turn' : '') + (p.place ? ' done' : '')} style={{ left: `${x}%`, top: `${y}%` }}>
+            <div key={p.username} className={`player ${side}` + (t ? ' turn' : '') + (p.place ? ' done' : '')} style={{ left: `${x}%`, top: `${y}%` }}>
               <div className="pname">
                 <span className={'dot' + (online[p.username] ? ' on' : '')} />
                 <span className="ptext">{p.username}</span>
@@ -159,8 +173,8 @@ export default function Game({ room, offset, leave, notify }) {
                     ))}
                   </div>
                 )}
-                <Avatar name={p.username} t={t} />
-                {t !== null && <span className="secs">{Math.ceil(left / 1000)}</span>}
+                <Avatar name={p.username} active={t} />
+                {t && <span className="secs">…</span>}
               </div>
               <div className="pcount">
                 {p.place ? place(p.place) : `${p.count} card${p.count === 1 ? '' : 's'}`}
@@ -202,14 +216,6 @@ export default function Game({ room, offset, leave, notify }) {
                   <div className="claim-last">{g.turn === me ? 'You start' : `${g.players[g.turn]?.username} starts`} a new round</div>
                 )}
               </div>
-              {g.phase === 'check' && (
-                <div className="window">
-                  <div className="bar" style={{ width: `${Math.min(100, (left / 3000) * 100)}%` }} />
-                  <span>
-                    ⏱ {Math.max(0, now + offset - (g.lastThrow?.at ?? now + offset))} ms · {(left / 1000).toFixed(1)} s left
-                  </span>
-                </div>
-              )}
               {canCheck && (
                 <button className="btn check big" disabled={busy} onClick={doCheck}>
                   Check!
@@ -228,6 +234,7 @@ export default function Game({ room, offset, leave, notify }) {
           ) : myTurn ? (
             leading ? (
               <>
+                <span className="claimlabel">Claim as</span>
                 <div className="ranks" role="radiogroup" aria-label="Rank to claim">
                   {RANKS.map((r) => (
                     <button key={r} role="radio" aria-checked={rank === r} className={rank === r ? 'on' : ''} onClick={() => setRank(r)}>
@@ -236,38 +243,37 @@ export default function Game({ room, offset, leave, notify }) {
                   ))}
                 </div>
                 <button className="btn primary" disabled={busy || !sel.length || !rank} onClick={doThrow}>
-                  {sel.length && rank ? `Throw “${claimText(sel.length, rank)}”` : 'Pick a rank and cards'}
+                  {sel.length && rank ? `Throw ${claimText(sel.length, rank)}` : !rank ? 'Pick a rank' : 'Pick cards'}
                 </button>
               </>
             ) : (
               <>
                 <button className="btn primary" disabled={busy || !sel.length} onClick={doThrow}>
-                  {sel.length ? `Stack “${claimText(sel.length, g.round.rank)}”` : `Select cards to stack as ${rankName(g.round.rank, 2)}`}
+                  {sel.length ? `Throw ${claimText(sel.length, g.round.rank)}` : `Pick cards to throw as ${rankName(g.round.rank, 2)}`}
                 </button>
                 <button className="btn ghost" disabled={busy} onClick={() => act('pass')}>Pass</button>
               </>
             )
           ) : (
             <span className="status muted">
-              {g.phase === 'check' ? 'Check window open…' : g.phase === 'reveal' ? 'Checking…' : g.phase === 'ended' ? 'Game over' : `${g.players[g.turn]?.username} is playing…`}
+              {g.phase === 'reveal' ? 'Checking…' : g.phase === 'ended' ? 'Game over' : `${g.players[g.turn]?.username}’s turn`}
             </span>
           )}
         </div>
-        <div className="hand" style={{ '--n': Math.max(g.hand.length, 2) }}>
+        <div className="hand" ref={handRef} style={{ '--ov': `${overlap}px` }}>
           {g.hand.map((c) => (
             <Card key={c.id} card={c} selected={sel.includes(c.id)} onClick={meP?.place ? undefined : () => toggle(c.id)} />
           ))}
           {!g.hand.length && <p className="muted">No cards in hand.</p>}
         </div>
-        <div className={'mytag' + (myTimer !== null ? ' turn' : '')}>
-          <Avatar name={room.me} t={myTimer} small />
+        <div className={'mytag' + (myTurnGlow ? ' turn' : '')}>
+          <Avatar name={room.me} active={myTurnGlow} small />
           <span className="mylabel">
             <span className="dot on" /> You
           </span>
           <span className="mycount">{meP?.place ? place(meP.place) : `${g.hand.length}`}</span>
-          {myTimer !== null && <span className="mysecs">{Math.ceil(left / 1000)}s</span>}
+          {myTurnGlow && <span className="mysecs">Your turn</span>}
         </div>
-        {showBubble(me) && <div className="bubble mine">{claimText(g.lastThrow.count, g.round.rank)}</div>}
       </section>
 
       {drawer && (
@@ -328,7 +334,7 @@ export default function Game({ room, offset, leave, notify }) {
   );
 }
 
-// Round avatar: the player's initial on a colour picked from their name, with a countdown ring on their turn.
+// Round avatar: the player's initial on a colour picked from their name, with a gold ring on their turn.
 const AV_COLORS = [
   ['#ffd36e', '#e8892f'],
   ['#9ee6c7', '#2f9c75'],
@@ -339,13 +345,12 @@ const AV_COLORS = [
   ['#b8f0ff', '#2f97ba'],
   ['#ffc8a8', '#d86c38'],
 ];
-function Avatar({ name, t, small }) {
+function Avatar({ name, active, small }) {
   let h = 0;
   for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   const [c1, c2] = AV_COLORS[h % AV_COLORS.length];
-  const ticking = t !== null && t !== undefined;
   return (
-    <div className={'avatar' + (small ? ' small' : '') + (ticking ? ' ticking' : '')} style={{ '--p': ticking ? t : 0 }}>
+    <div className={'avatar' + (small ? ' small' : '') + (active ? ' active' : '')}>
       <div className="face" style={{ background: `radial-gradient(circle at 35% 30%, ${c1}, ${c2})` }}>
         {name.slice(0, 1).toUpperCase()}
       </div>
@@ -411,20 +416,6 @@ function Reveal({ g }) {
           <Card key={c.id} card={c} small />
         ))}
       </div>
-      {r.clicks?.length > 0 && (
-        <ol className="clicks" aria-label="Check press times">
-          {r.clicks
-            .slice()
-            .sort((a, b) => a.ms - b.ms)
-            .map((c, i, all) => (
-              <li key={c.seat} className={i === 0 ? 'first' : ''}>
-                <span className="cname">{i === 0 ? '⚡ ' : ''}{P(c.seat)}</span>
-                <span className="cms">{c.ms} ms</span>
-                <span className="cdiff">{i === 0 ? 'first' : `+${c.ms - all[0].ms} ms`}</span>
-              </li>
-            ))}
-        </ol>
-      )}
       <p>
         {P(r.checker)} checked {P(r.thrower)}’s “{claimText(r.cards.length, r.rank)}”.{' '}
         <br />
